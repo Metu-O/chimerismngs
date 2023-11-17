@@ -56,12 +56,13 @@ python runchimerism.py
 
 
 ## To-Do
+- Investigate and correct negative donor values.
 - Handle double donor cases.
 - Create and structure databases.
 - Implement modularity and reusability using Python classes.
-- Investigate and correct negative donor values.
 - Consider parallel processing for computationally heavy steps.
-- Integrate torrentsuite module for realignment and variant calling or add chimerism - to the cancer pipeline.
+- Incorporate the torrentsuite module for realignment and variant calling, or integrate chimerism analysis into the existing cancer pipeline. 
+- After establishing a functional and validated pipeline, develop a Django-based web application for accessibility and user interaction (consider ML CNN for visualization)
 
 
 ## Project status

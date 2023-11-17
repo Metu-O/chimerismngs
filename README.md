@@ -23,7 +23,6 @@ Ensure Python 3.x is installed.
 
 ```
 pip install pysam numpy pandas
-Additional libraries might be required, install them as per your project needs.
 ```
 
 ## Usage
@@ -65,4 +64,4 @@ python [script_name].py
 
 
 ## Project status
-This is an ongoing project with a 6-month completion goal. This project begain in November 2023. 
+This is an ongoing project with a 6-month completion goal. This project began in November 2023. 

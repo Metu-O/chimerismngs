@@ -1,5 +1,6 @@
 import csv
 import os
+import json
  
 def read_csv_to_dict(filename):
     with open(filename, mode='r', newline='', encoding='utf-8') as file:
@@ -26,6 +27,10 @@ def join_csv_files(file1, file2, output_file, join_on):
                 writer.writerow(row)
 
 def main():
+
+    with open('config.json', 'r') as file:
+        config = json.load(file)
+
     # Define the runs data
     runs = {
     'S5-0186-409': {
@@ -47,7 +52,7 @@ def main():
     }
  
     # Write to CSV
-    with open('/home/metu/Data/chimerism_ngs/Output/chimerism_data.csv', 'w', newline='') as csvfile:
+    with open(os.path.join(config['output_path'], 'chimerism_data.csv'), 'w', newline='') as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=['Run', 'Sample', 'Expected Donor Chimerism'])
         writer.writeheader()
  
@@ -62,7 +67,7 @@ def main():
     print("Initial CSV file created successfully.")
 
     # Join the files
-    output = '/home/metu/Data/chimerism_ngs/Output'
+    output = config['output_path']
     join_csv_files(os.path.join(output,'chimerism_data.csv'), os.path.join(output,'chimerism_percentages.csv'), os.path.join(output,'final_chimerism_data.csv'), ['Run', 'Sample'])
     print("Merged data written to 'final_chimerism_data.csv'")
 

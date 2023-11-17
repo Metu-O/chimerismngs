@@ -4,6 +4,7 @@ import re
 import pandas
 import subprocess
 import runchimerism
+import json
 
 def read_mutation_config(config_file):
     """
@@ -25,18 +26,22 @@ def apply_mutation(sequence, p1, mutation1, p2=None, mutation2=None):
         return sequence[:p1] + mutation1 + sequence[p1+1:]
 
 def main():
+
+    with open('config.json', 'r') as file:
+        config = json.load(file)
+
     # Read mutation configurations
-    config_file = '/home/metu/Data/chimerism_ngs/configs/mutations.txt'
+    config_file = os.path.join(config['data_path'],'configs','mutations.txt')
     mutations = read_mutation_config(config_file)
 
-    genome_path = '/home/metu/Repository/chimerism_ngs/genome'
-    Genome = os.path.join(genome_path, 'hg19/hg19.fasta')
+    genome_path = config['genome_path']
+    Genome = os.path.join(genome_path, config['reference_fasta'])
 
     n = 1000  # Number of reads
 
     # Loop over each mutation configuration
     for idx, mutation_config in enumerate(mutations):
-        inputFile = f'/home/metu/Data/chimerism_ngs/Input/Validations/mutated_fastq_{idx}.fastq'
+        inputFile = f"{os.path.join(config['input_path'],f'mutated_fastq_{idx}.fastq')}"
         outputFile = inputFile.replace('fastq', 'bam')
 
         # Generate FASTQ file for the current mutation configuration
@@ -69,7 +74,7 @@ def main():
         cmd = f'''samtools index {outputFile}'''
         subprocess.call(cmd, shell=True)
 
-    validation_folder = '/home/metu/Data/chimerism_ngs/Input/Validations'
+    validation_folder = config['validation_folder']
     fastq_files = [os.path.join(validation_folder, f"mutated_fastq_{str(i)}.fastq") for i in range(0, 5)]
     runchimerism.remove_files_if_exist(fastq_files)
 

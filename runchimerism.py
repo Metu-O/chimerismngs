@@ -5,6 +5,7 @@ import os
 import csv
 import sqlite3
 import pandas as pd
+import json
 import bamsurgeon 
 import miscellanous
 
@@ -50,9 +51,9 @@ def remove_files_if_exist(files):
                 # Handle any error during file removal, e.g., permission issues
                 print(f"Error removing file {file}: {e}")
 
-def write_to_csv(chimerism_info):
+def write_to_csv(chimerism_info, csv_file):
     """ Write chimerism data to a CSV file. This is used for the testing phase only"""
-    with open('/home/metu/Data/chimerism_ngs/Output/chimerism_percentages.csv', 'w', newline='') as csvfile:
+    with open(csv_file, 'w', newline='') as csvfile:
         fieldnames = ['Run', 'Sample', 'Mean Percent Donor Chimerism (without CASAL)', 'Mean Percent Donor Chimerism (with CASAL)', 'Sequencing Error Rate (no. of casal/total reads)', 'No. of Informative Markers']
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
  
@@ -344,15 +345,19 @@ def calculate_chimerism(informative_allele_dict, base_counts):
 
 def main():
 
-    base_path = '/home/metu/Data/chimerism_ngs/Input'
-    genome_path = '/home/metu/Repository/chimerism_ngs/genome'
-    bed_file = os.path.join(genome_path, 'genomictargets/CHIMERISM.uhtl.20230605.hotspots.bed')
-    reference_fasta = os.path.join(genome_path, 'hg19/hg19.fasta')
+    with open('config.json', 'r') as file:
+        config = json.load(file)
+
+    base_path = config['input_path']
+    genome_path = config['genome_path']
+    bed_file = os.path.join(genome_path, config['bed_file'])
+    reference_fasta = os.path.join(genome_path, config['reference_fasta'])
     hotspots, hotspot_pairs = load_bed_file(bed_file)
+    chimerism_info_csv = os.path.join(config['output_path'],'chimerism_percentages.csv')
     chimerism_info = []
 
     #validate casal filtering
-    validation_folder = '/home/metu/Data/chimerism_ngs/Input/Validations'
+    validation_folder = config['validation_folder']
     validation_files = [os.path.join(validation_folder, f"mutated_bam_{str(i)}.bam") for i in range(0, 5)]
     validation_result = validation(reference_fasta, hotspot_pairs, validation_files)
 
@@ -439,7 +444,7 @@ def main():
             chimerism_info.append(info)
 
     # Write the results to a CSV file
-    write_to_csv(chimerism_info)
+    write_to_csv(chimerism_info,chimerism_info_csv)
     print(chimerism_info)
     miscellanous.main()
 

@@ -8,13 +8,13 @@ This script is designed for the analysis of next-generation sequencing (NGS) dat
 
 Python 3.11.0
 Libraries:
+- csv
+- json
+- os
+- pandas
 - pysam (0.22.0)
 - numpy (1.23.4)
 - subprocess 
-- os
-- csv
-- pandas
-- json
 
 ## Installation
 Ensure Python 3.11.0 is installed.

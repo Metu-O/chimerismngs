@@ -6,18 +6,18 @@ This script is designed for the analysis of next-generation sequencing (NGS) dat
 
 ## Requirements
 
-Python 3.x
+Python 3.11.0
 Libraries:
-pysam
-subprocess
-numpy
+pysam (0.22.0)
+subprocess 
+numpy (1.23.4)
 os
 csv
 sqlite3
 pandas
 
 ## Installation
-Ensure Python 3.x is installed.
+Ensure Python 3.11.0 is installed.
 
 ## Install required Python libraries:
 
@@ -28,10 +28,11 @@ pip install pysam numpy pandas
 ## Usage
 Place the script in your desired directory.
 Ensure that all the dependencies are properly installed and importable in Python.
+Update the config.json file with your local directory
 Run the script using Python:
 
 ```
-python [script_name].py
+python runchimerism.py
 ```
 
 ## Functions

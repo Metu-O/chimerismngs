@@ -50,9 +50,15 @@ python runchimerism.py
 - get_genotype_at_position, select_informative_alleles, count_bases_informative_alleles, calculate_chimerism: Functions for genotype analysis and chimerism calculation.
 
 ## Main Workflow
-- Loads hotspots and hotspot pairs from a BED file.
-- Validates CASAL filtering with in silico bam files.
-- Processes runs defined in the script, including donor and recipient BAM file processing, selecting informative alleles, and calculating chimerism for post-transplant samples.
+1. Upload: hotspot BED and genotype files 
+2. Upload: donor, recipient, and chimerima bam and bai files 
+3. QC: check quality of raw sequencing data
+4. Selection of all informative recipient alleles (homozygous donor AA/homozygous recipient BB or heterozygous recipient AB) 
+5. QC validation: CASAL Filtering on in-silico bam
+6. CASAL Filtering on chimera sample: filter reads to retain only those that contain both SNPs from any of the 84 proxy SNP pairs
+7. Informative allele base count on the chimera sample
+8. Chimerism analysis: using SNP data and allele information to quantify the proportion of donor vs. recipient in chimera sample.
+9. Statistical analysis: mean, standard deviation, standard error, 95% confidence interval 
 
 
 ## To-Do

@@ -41,7 +41,7 @@ def main():
 
     # Loop over each mutation configuration
     for idx, mutation_config in enumerate(mutations):
-        inputFile = f"{os.path.join(config['input_path'],f'mutated_fastq_{idx}.fastq')}"
+        inputFile = f"{os.path.join(config['validation_folder'],f'mutated_fastq_{idx}.fastq')}"
         outputFile = inputFile.replace('fastq', 'bam')
 
         # Generate FASTQ file for the current mutation configuration

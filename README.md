@@ -55,14 +55,14 @@ runchimerism.py is the main script of the chimerism NGS pipeline, orchestrating 
 
 ## Key Functions
 
-get_roles(): Determines roles of donors and recipients.
-select_informative_alleles(): Identifies informative alleles.
-count_bases_informative_alleles(): Counts bases on informative alleles.
-calculate_chimerism(): Calculates chimerism percentages.
-calculate_double_donor_chimerism(): Handles double donor chimerism.
-process_single_donor(): Processes single donor samples.
-process_double_donor(): Processes double donor samples.
-run(): Executes the pipeline and outputs results.
+- get_roles(): Determines roles of donors and recipients.
+- select_informative_alleles(): Identifies informative alleles.
+- count_bases_informative_alleles(): Counts bases on informative alleles.
+- calculate_chimerism(): Calculates chimerism percentages.
+- calculate_double_donor_chimerism(): Handles double donor chimerism.
+- process_single_donor(): Processes single donor samples.
+- process_double_donor(): Processes double donor samples.
+- run(): Executes the pipeline and outputs results.
 
 ## Main Workflow
 

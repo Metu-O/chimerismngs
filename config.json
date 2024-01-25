@@ -1,9 +1,0 @@
-{
-    "data_path": "/path/to/data",
-    "input_path": "/path/to/input",
-    "output_path": "/path/to/output",
-    "genome_path": "/path/to/genome",
-    "bed_file": "/path/to/hotspots",
-    "reference_fasta": "/path/to/genomereference",
-    "validation_folder": "/path/to/validations"
-  }

@@ -1,73 +1,90 @@
-# Chimerism NGS Analysis - Testing
+# Chimerism NGS Analysis
 
 ## Overview
 
-This script is designed for the analysis of next-generation sequencing (NGS) data to assess donor chimerism in post-transplant samples. It includes various functionalities such as running shell commands, creating file paths, removing files, writing data to CSV, loading BAM and BED files, counting bases, filtering BAM files for CASAL (Chimerism Analysis by Sequencing of Allele-specific Lesions), processing BAM files, validating CASAL filtering, indexing VCF files, and calculating chimerism.
+This script is designed for the analysis of next-generation sequencing (NGS) data to assess donor chimerism in post-transplant samples. Each script contributes to different stages of the pipeline, handling tasks from file manipulation, database interaction, to complex calculations for chimerism analysis.
 
-## Requirements
+## Docker Container Usage
 
-Python 3.11.0
+This pipeline is designed to be run using Docker containers, ensuring a consistent and isolated environment for analysis. Ensure Docker is installed on your system.
+
+## Requirements 
+
+Python 2.7
 Libraries:
-- csv
-- json
-- os
+- pysam
+- BioPython
+- configparser
 - pandas
-- pysam (0.22.0)
-- numpy (1.23.4)
+- psycopg2
+- os
 - subprocess 
+- multiprocessing
+- numpy
 
-## Installation
-Ensure Python 3.11.0 is installed.
-
-## Install required Python libraries:
-
-```
-pip install pysam numpy pandas
-```
-
-## Usage
-Place the script in your desired directory.
-Ensure that all the dependencies are properly installed and importable in Python.
-Update the config.json file with your local directory
-Run the script using Python:
+## Setting Up the Docker Container:
+Load the Docker image for the chimerism ngs analysis pipeline:
 
 ```
-python runchimerism.py
+sudo docker load -i /path/to/chimerism-ngs_test_dockerimage_01-25-2024.tar.gz
 ```
 
-## Functions
-- run_command: Executes shell commands and handles errors.
-- create_file_path: Generates new file paths with a given suffix and extension.
-- remove_files_if_exist: Removes specified files if they exist.
-- write_to_csv: Writes chimerism data to a CSV file.
-- load_bam_file, load_bed_file: Functions for loading BAM and BED files.
-- count_bases_at_positions: Counts bases at specified BED positions.
-- is_mutation_or_wildtype_present: Determines if a read contains mutations or wildtype alleles at paired locations.
-- filter_bam_for_casal: Filters a BAM file for CASAL.
-- process_bam: Processes BAM files (sort, index, call variants, and filter).
-- validation: Validates CASAL filtering using insilico bam.
-- index_vcf: Indexes VCF files.
-- get_genotype_at_position, select_informative_alleles, count_bases_informative_alleles, calculate_chimerism: Functions for genotype analysis and chimerism calculation.
+## Running the Pipeline in Docker:
+To run the pipeline using Docker, execute the run_test bash script. This script configures the Docker container with necessary environment settings and mounts several volumes for data and configuration files. The command is as follows:
+
+```
+### Dev machine
+sh load_container
+sudo docker run -it --rm --name chimerism-ngs_test --shm-size=2gb --net=host --env="DISPLAY" --volume="$HOME/.Xauthority:/root/.Xauthority:rw"\
+    -v /path/to/chimerism_ngs/test/data:/media/data\
+    -v /path/to/chimerism_ngs/:/media/repository\
+    -v /path/to/djaproject/config:/media/config\
+    -v /etc/timezone:/etc/timezone:ro\
+    -v /etc/localtime:/etc/localtime:ro\
+    -v /etc/sudoers.d:/etc/sudoers.d:ro\
+    -v /tmp/.X11-unix:/tmp/.X11-unix:rw\
+    -v ~/.ssh:/root/.ssh:ro chimerism-ngs_test /bin/bash
+
+```
+
+Replace /path/to/... with the actual paths to your data and configuration files.
+
+## Description
+
+runchimerism.py is the main script of the chimerism NGS pipeline, orchestrating the workflow, including calculating chimerism in post-transplant samples.
+
+## Key Functions
+
+get_roles(): Determines roles of donors and recipients.
+select_informative_alleles(): Identifies informative alleles.
+count_bases_informative_alleles(): Counts bases on informative alleles.
+calculate_chimerism(): Calculates chimerism percentages.
+calculate_double_donor_chimerism(): Handles double donor chimerism.
+process_single_donor(): Processes single donor samples.
+process_double_donor(): Processes double donor samples.
+run(): Executes the pipeline and outputs results.
 
 ## Main Workflow
-1. Upload: hotspot BED and genotype files 
-2. Upload: donor, recipient, and chimerima bam and bai files 
-3. QC: check quality of raw sequencing data
-4. Selection of all informative recipient alleles (homozygous donor AA/homozygous recipient BB or heterozygous recipient AB) 
-5. QC validation: CASAL Filtering on in-silico bam
-6. CASAL Filtering on chimera sample: filter reads to retain only those that contain both SNPs from any of the 84 proxy SNP pairs
-7. Informative allele base count on the chimera sample
-8. Chimerism analysis: using SNP data and allele information to quantify the proportion of donor vs. recipient in chimera sample.
-9. Statistical analysis: mean, standard deviation, standard error, 95% confidence interval 
 
+### Overview
+The main.py script serves as the entry point for the Chimerism Next Generation Sequencing (NGS) Pipeline. This script orchestrates the execution of various components of the pipeline, ensuring that each step is carried out in the correct sequence and that the necessary data is passed between different stages.
+
+### Workflow Steps
+Initialization: The script begins by setting up an empty dictionary, runParameters, which will be used to store parameters and data needed across different stages of the pipeline.
+
+Each module's run() method is responsible for a specific part of the pipeline:
+
+-  Configuration: Handles initial setup and configuration tasks.
+-  Realignment: Manages the realignment of BAM files.
+-  Torrentsuite: Performs variant calling and file conversion tasks.
+-  Runchimerism: Executes the core chimerism calculation logic.
+
+After each module's execution, the runParameters dictionary is updated with new data generated or modified by that module. This allows for the passing of essential information between different stages of the pipeline.
 
 ## To-Do
-- Investigate and correct negative donor values.
-- Handle double donor cases.
+- Handle double donor cases where the recipient is > 0%.
 - Create and structure databases.
-- Implement modularity and reusability using Python classes.
 - Consider parallel processing for computationally heavy steps.
-- Incorporate the torrentsuite module for realignment and variant calling, or integrate chimerism analysis into the existing cancer pipeline. 
 - After establishing a functional and validated pipeline, develop a Django-based web application for accessibility and user interaction (consider ML CNN for visualization)
 
 

@@ -1,3 +1,6 @@
+__author__ = "Metu Osele, metuosele97@gmail.com"
+__date__ = "November 17, 2023"
+
 import json
 import pandas
 import psycopg2

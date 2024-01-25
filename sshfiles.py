@@ -1,3 +1,6 @@
+__author__ = "David Alouani, david.j.alouani@gmail.com"
+__date__ = "January 01, 2017 10:00:00 AM"
+
 import os
 import re
 import numpy

@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Chimerism NGS Pipeline
 
 ## Overview

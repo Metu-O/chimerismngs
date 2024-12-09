@@ -1,0 +1,2 @@
+docker: Error response from daemon: Conflict. The container name "/chimerism-ngs_test" is already in use by container "f679c79d54811e669d3146593e08d9aac990bece2220c9549bee1445bc74fe39". You have to remove (or rename) that container to be able to reuse that name.
+See 'docker run --help'.

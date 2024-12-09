@@ -34,6 +34,8 @@ class MasterList(object):
             df = df.iloc[:, i]
             df['run_id'] = df['sequencer_name'] + '-' + df['run_number'].astype(str)
             df = df.loc[df['run_id']==self.runParameters['runid']]
+            if self.runParameters.get('include'):
+                df = df.loc[(df['run_id'] == self.runParameters['runid']) & (df['barcode'].isin(self.runParameters['include']))] 
             if not 'tests_ordered' in list(df.columns):
                 df['tests_ordered'] = df['panel']
             

@@ -3,9 +3,8 @@ from __future__ import division
 __author__ = "Metu Osele, metuosele97@gmail.com"
 __date__ = "November 17, 2023"
 
-from bamsmodule import Bamsmodule
 from collections import OrderedDict
-import bamsmodule
+import configuration
 import dbs
 import numpy as np
 import outlier_detector
@@ -13,7 +12,6 @@ import scipy.stats as stats
 import os
 import re
 import pandas as pd
-import logging
 import utils
 import ast
 
@@ -23,17 +21,17 @@ class Runchimerism(object):
         
         self.runParameters = runParameters
         self.runid = runParameters['runid']
-
+        config = configuration.Configuration(runParameters)
+        config.localdb()
         self.mstl_sequencer =  self.runParameters['local_db']['mstl_sequencer']
         self.mstl_control_sequencer =  self.runParameters['local_db']['mstl_control_sequencer']
         self.mstl_control_metrics =  self.runParameters['local_db']['mstl_control_metrics']
+        self.mstl_rnd =  self.runParameters['local_db']['mstl_rnd']
         self.mstl_specimen =  self.runParameters['local_db']['mstl_specimen']
         self.pre_transplant =  self.runParameters['local_db']['pre_transplant']
         self.params = self.runParameters['local_db']['params_parameters']
-        self.hotspots = self.runParameters['local_db']['hotspots'][['chromosome', 'start_position', 'end_position', 'ref_allele','marker']]
-        self.hotspot_pairs = self.runParameters['local_db']['hotspot_pairs'][['chromosome1', 'start1', 'ref_allele1', 'alt_allele1', 'chromosome2', 'start2', 'ref_allele2', 'alt_allele2']]
-        
-        logging.basicConfig(filename='chimerism.log', level=logging.INFO)
+        self.hotspots = self.runParameters['local_db']['hotspots'][['chromosome', 'start_position', 'end_position', 'ref_allele','marker']].sort_values(by='marker')
+        self.base_counts = self.runParameters['local_db']['base_counts']
 
     def get_marker(self, row, hotspots):
         chromosome = row['chromosome']
@@ -45,14 +43,16 @@ class Runchimerism(object):
     def merge_sequencer_specimen_data(self):
         sequencer_name = self.runParameters['sequencer_name']
         run_number = self.runParameters['run_number']
+        barcodes = self.runParameters['bam_files'].keys()
 
-        # Filter data based on sequencer name and run number
+        # Filter data based on sequencer name and run number from mstl_sequencer
         sequencer_data = self.mstl_sequencer[
-            (self.mstl_sequencer['sequencer_name'] == sequencer_name) &
-            (self.mstl_sequencer['run_number'] == run_number)
+            (self.mstl_sequencer['sequencer_name'] == sequencer_name) & 
+            (self.mstl_sequencer['run_number'] == run_number) &
+            (self.mstl_sequencer['barcode'].isin(barcodes))
         ]
 
-        # Merge with mstl_specimen to get mrn using common order_id
+        # Merge with mstl_specimen to get mrn using common order_id for sequencer_data
         merged_data = pd.merge(sequencer_data, self.mstl_specimen, on='order_id', how='left')
         merged_data['tests_ordered'] = merged_data['tests_ordered_x']
         merged_data = merged_data[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn']]
@@ -68,9 +68,7 @@ class Runchimerism(object):
         additional_data['tests_ordered'] = additional_data['tests_ordered_x']
 
         # Filter additional data to include only rows with 'CHPE1' or 'CHDON' in tests_ordered
-        additional_data = additional_data[
-            additional_data['tests_ordered'].str.contains('CHPE1|CHDON', na=False)
-        ]
+        additional_data = additional_data[additional_data['tests_ordered'].str.contains('CHPE1|CHDON', na=False)]
 
         # Ensure run_number and barcode are integers in additional_data
         additional_data['run_number'] = pd.to_numeric(additional_data['run_number'], errors='coerce').fillna(0).astype(int)
@@ -97,8 +95,46 @@ class Runchimerism(object):
         combined_data = pd.concat([combined_data, donor_data], ignore_index=True)
         combined_data = combined_data.drop_duplicates(subset=['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn'])
 
+        
+        mstl_rnd_data = self.mstl_rnd[
+            (self.mstl_rnd['sequencer_name'] == sequencer_name) & 
+            (self.mstl_rnd['run_number'] == run_number) &
+            (self.mstl_rnd['barcode'].isin(barcodes))
+        ]
+
+        # Separate rows that do not contain 'QC_' in the order_id column
+        mstl_rnd_no_qc = mstl_rnd_data[~mstl_rnd_data['order_id'].str.contains('QC_', na=False)]
+
+        if not mstl_rnd_no_qc.empty:
+            # Merge mstl_rnd_no_qc with mstl_specimen on 'order_id' to get 'mrn'
+            mstl_rnd_no_qc = pd.merge(
+                mstl_rnd_no_qc, 
+                self.mstl_specimen, 
+                on='order_id', 
+                how='left'
+            )
+
+            # Consolidate 'tests_ordered' from the merged DataFrame
+            mstl_rnd_no_qc['tests_ordered'] = mstl_rnd_no_qc['tests_ordered_x']
+
+            # Select relevant columns and drop duplicates
+            mstl_rnd_no_qc = mstl_rnd_no_qc[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn']]
+            mstl_rnd_no_qc = mstl_rnd_no_qc.drop_duplicates()
+
+            # Ensure 'run_number' and 'barcode' are integers
+            mstl_rnd_no_qc['run_number'] = pd.to_numeric(mstl_rnd_no_qc['run_number'], errors='coerce').fillna(0).astype(int)
+            mstl_rnd_no_qc['barcode'] = pd.to_numeric(mstl_rnd_no_qc['barcode'], errors='coerce').fillna(0).astype(int)
+
+            # Append mstl_rnd_no_qc to combined_data and remove duplicates
+            combined_data = pd.concat([combined_data, mstl_rnd_no_qc], ignore_index=True)
+            combined_data = combined_data.drop_duplicates(subset=['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn'])
+
+        # Keep only relevant columns in combined_data
         combined_data = combined_data[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn']]
+
         return combined_data
+
+
 
     def process_recipient_donor_data(self, merged_data, rerun_dict=None):
         results = []
@@ -147,6 +183,7 @@ class Runchimerism(object):
 
     def get_roles(self):
         mergedd_data = self.merge_sequencer_specimen_data()
+        barcodes = self.runParameters['bam_files'].keys()
 
 
         conditions = (
@@ -164,33 +201,73 @@ class Runchimerism(object):
 
         control_sequencer_data = self.mstl_control_sequencer[
             (self.mstl_control_sequencer['sequencer_name'] == self.runParameters['sequencer_name']) & 
-            (self.mstl_control_sequencer['run_number'] == self.runParameters['run_number'])
+            (self.mstl_control_sequencer['run_number'] == self.runParameters['run_number']) &
+            (self.mstl_control_sequencer['barcode'].isin(barcodes))
         ]
 
         merged_data = pd.merge(control_metrics, control_sequencer_data, on='panel', how='inner')
         merged_data = merged_data[['sequencer_name', 'run_number', 'barcode', 'recipient', 'donor1', 'donor2', 'panel']]
         merged_data['tests_ordered'] = 'Control'
 
+        # Handling control data in research data
+        # Filter mstl_rnd rows where 'QC_' is not in order_id
+        control_metrics = self.mstl_control_metrics[self.mstl_control_metrics['panel'].isin(self.mstl_control_sequencer['panel'])]
+
+        # Filter mstl_rnd rows where 'QC_' is in order_id
+        rnd_control_sequencer_data = self.mstl_rnd[
+            (self.mstl_rnd['sequencer_name'] == self.runParameters['sequencer_name']) & 
+            (self.mstl_rnd['run_number'] == self.runParameters['run_number']) & 
+            (self.mstl_rnd['barcode'].isin(barcodes)) &
+            (self.mstl_rnd['order_id'].str.contains('QC_', na=False))
+        ]
+
+        # Merge rnd_control_sequencer_data with control_metrics where order_id matches panel
+        rnd_merged_data = pd.merge(
+            control_metrics, 
+            rnd_control_sequencer_data, 
+            left_on='panel', 
+            right_on='order_id', 
+            how='inner'
+        )
+
+        rnd_merged_data = rnd_merged_data[['sequencer_name', 'run_number', 'barcode', 'recipient', 'donor1', 'donor2', 'panel', 'tests_ordered']]
+
         sequencer_details = self.mstl_sequencer[['order_id', 'sequencer_name', 'run_number', 'barcode']]
         sequencer_details['runid'] = sequencer_details['sequencer_name'] + '-' + sequencer_details['run_number'].astype(str)
         sequencer_details = sequencer_details[['order_id', 'runid', 'barcode']]
         
+        # Filter mstl_rnd rows where 'QC_' is not in order_id
+        mstl_rnd_details = self.mstl_rnd[['order_id', 'sequencer_name', 'run_number', 'barcode']]
+        mstl_rnd_details = mstl_rnd_details[~mstl_rnd_details['order_id'].str.contains('QC_', na=False)]
+
+        # Generate runid for the filtered mstl_rnd_details
+        mstl_rnd_details['runid'] = mstl_rnd_details['sequencer_name'] + '-' + mstl_rnd_details['run_number'].astype(str)
+        mstl_rnd_details = mstl_rnd_details[['order_id', 'runid', 'barcode']]
+
+        combined_details = pd.concat([sequencer_details, mstl_rnd_details], ignore_index=True)
+        
         for role in ['recipient', 'donor1', 'donor2']:
-            role_data = sequencer_details.rename(columns={
+            role_data = combined_details.rename(columns={
                 'order_id': role,
                 'barcode': '{}_barcode'.format(role),
                 'runid': '{}_runid'.format(role)
             })
 
             merged_data = pd.merge(merged_data, role_data, on=role, how='left')
+            rnd_merged_data = pd.merge(rnd_merged_data, role_data, on=role, how='left')
 
         mrn_details = self.mstl_specimen[['order_id', 'mrn']]
         merged_data = pd.merge(merged_data, mrn_details.rename(columns={'order_id': 'recipient'}), on='recipient', how='left')
+        rnd_merged_data = pd.merge(rnd_merged_data, mrn_details.rename(columns={'order_id': 'recipient'}), on='recipient', how='left')
 
         merged_data['order_id'] = merged_data['panel']
-        merged_data = merged_data[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn', 'recipient_barcode', 'recipient_runid', 'donor1_barcode', 'donor1_runid', 'donor2_barcode', 'donor2_runid']]
+        rnd_merged_data['order_id'] = rnd_merged_data['panel']
         
+        merged_data = merged_data[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn', 'recipient_barcode', 'recipient_runid', 'donor1_barcode', 'donor1_runid', 'donor2_barcode', 'donor2_runid']]
+        rnd_merged_data = rnd_merged_data[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn', 'recipient_barcode', 'recipient_runid', 'donor1_barcode', 'donor1_runid', 'donor2_barcode', 'donor2_runid']]
+
         results.extend(merged_data.to_dict('records'))
+        results.extend(rnd_merged_data.to_dict('records'))
 
         df = pd.DataFrame(results)
         control_identifiers = df[df['tests_ordered'] == 'Control'][['recipient_runid', 'recipient_barcode']].drop_duplicates()
@@ -205,44 +282,77 @@ class Runchimerism(object):
 
         return filtered_df
 
+    def filter_roles(self, roles):
+        sequencer_name = self.runParameters['sequencer_name']
+        run_number = self.runParameters['run_number']
+        chpe1_mrns = roles[roles['tests_ordered'] == 'CHPE1']['mrn']
+        duplicate_mrns = chpe1_mrns[chpe1_mrns.duplicated(keep=False)].unique()
+        if len(duplicate_mrns) > 0:
+            keep_mask = (roles['sequencer_name'] == sequencer_name) & (roles['run_number'] == run_number)
+            roles_to_keep = roles[~((roles['mrn'].isin(duplicate_mrns)) & (roles['tests_ordered'] == 'CHPE1') & ~keep_mask)]
+        else:
+            roles_to_keep = roles
+
+        return roles_to_keep
+
+    
     def update_recipient_info(self, df):
+        # Filter rows with 'CHPE1' in 'tests_ordered'
         chpe1_mask = df['tests_ordered'] == 'CHPE1'
         chpe1_rows = df[chpe1_mask]
+
         for mrn in df['mrn'].unique():
-                chpe1_row = chpe1_rows[chpe1_rows['mrn'] == mrn]
-                if not chpe1_row.empty:
-                        recipient_barcode = chpe1_row.iloc[0]['barcode']
-                        recipient_runid = chpe1_row.iloc[0]['recipient_runid']
-                        df.loc[df['mrn'] == mrn, 'recipient_barcode'] = recipient_barcode
-                        df.loc[df['mrn'] == mrn, 'recipient_runid'] = recipient_runid
+            chpe1_row = chpe1_rows[chpe1_rows['mrn'] == mrn]
+            if not chpe1_row.empty:
+                sequencer_name = chpe1_row.iloc[0]['sequencer_name']
+                run_number = chpe1_row.iloc[0]['run_number']
+                recipient_runid = "{}-{}".format(sequencer_name, run_number) 
+                recipient_barcode = chpe1_row.iloc[0]['barcode']
+                df.loc[df['mrn'] == mrn, 'recipient_barcode'] = recipient_barcode
+                df.loc[df['mrn'] == mrn, 'recipient_runid'] = recipient_runid
 
         return df
 
-
     def get_rerun_roles(self):
         rerun = self.runParameters.get("rerun", "")
+        
         if not rerun or pd.isna(rerun):
             return []
-
+        
         rerun_dict = self.parse_rerun_string(rerun)
         merged_data = self.merge_sequencer_specimen_data()
+        
         results = self.process_recipient_donor_data(merged_data, rerun_dict)
-
         df = pd.DataFrame(results)
+    
         barcode = int(self.runParameters.get("barcode", ""))
-        df = df[df['barcode'] == barcode]
-
+        df = df[df['barcode'].astype(int) == barcode]
+        
         if not df.empty:
-            tests_ordered = df['tests_ordered'].iloc[0]
-            self.delete_entries(tests_ordered)
+            donor1_id = rerun_dict.get('donor1') if rerun_dict else None
+            donor2_id = rerun_dict.get('donor2') if rerun_dict else None
+            if donor1_id and not donor2_id:
+                df['donor2_runid'] = np.nan
+                df['donor2_barcode'] = np.nan
+            elif donor2_id and not donor1_id:
+                df['donor1_runid'] = df['donor2_runid']
+                df['donor1_barcode'] = df['donor2_barcode']
+                df['donor2_runid'] = np.nan
+                df['donor2_barcode'] = np.nan
+            elif not donor1_id and not donor2_id:
+                df = pd.DataFrame()  
+            if not df.empty:
+                tests_ordered = df['tests_ordered'].iloc[0]
+                self.delete_entries(tests_ordered)
+            else:
+                print("No matching row found for the given barcode.")
         else:
             print("No matching row found for the given barcode.")
         
         return df
 
-
     def delete_entries(self,tests_ordered):
-        tables = ["chimerism_markers", "base_counts", "informative_alleles", "chimerism_results"]
+        tables = ["chimerism_markers", "informative_alleles", "chimerism_results"]
         where_clause = [
             "sequencer_name = '{}'".format(self.runParameters['sequencer_name']),
             "run_number = '{}'".format(self.runParameters['run_number']),
@@ -252,37 +362,27 @@ class Runchimerism(object):
             dbs.DeleteEntry(self.runParameters, table, where_clause)
             self.runParameters['db_conn'].commit()
 
-          
-    def df_filter(self):
-
-        df = dbs.DBs(self.runParameters, self.Panel).get_specific_table('informative_alleles')
-
-        if len(self.donor_bam_paths) == 2:
-            if not self.updated:
-                self.comparison_type = 'recipient vs doubledonor'
-                runid_cond = (df['recipient_runid'] == self.recip_runid) & (df['donor1_runid'] == self.donor1_runid) & (df['donor2_runid'] == self.donor2_runid)
-                barcode_cond = (df['recipient_barcode'] == str(self.recip_brc)) & (df['donor1_barcode'] == str(self.donor1_brc)) & (df['donor2_barcode'] == str(self.donor2_brc))               
-            else:
-                self.comparison_type = 'donor1 vs recip_donor2'
-                runid_cond = (df['recipient_runid'] == self.donor1_runid) & (df['donor1_runid'] == self.recip_runid) & (df['donor2_runid'] == self.donor2_runid)
-                barcode_cond = (df['recipient_barcode'] == str(self.recip_brc)) & (df['donor1_barcode'] == str(self.donor1_brc)) & (df['donor2_barcode'] == str(self.donor2_brc))
-        else:
-            self.comparison_type = 'recipient vs donor1'
-            runid_cond = (df['recipient_runid'] == self.recip_runid) & (df['donor1_runid'] == self.donor1_runid)
-            barcode_cond = (df['recipient_barcode'] == str(self.recip_brc)) & (df['donor1_barcode'] == str(self.donor1_brc))
+    def get_base_counts(self, chrom, pos, runid, brc):
         
-        filtered_df = df[runid_cond & barcode_cond]
-        return filtered_df
+        df = self.base_counts
 
-    def get_base_counts(self, filtered_bam, chrom, pos):
-        counts = {"A": 0, "C": 0, "G": 0, "T": 0, "N": 0}
-        for read in filtered_bam.fetch(chrom, pos, pos + 1):
-            for qpos, refpos in read.get_aligned_pairs(matches_only=True):
-                if pos <= refpos < pos + 1:
-                    if 0 <= qpos < len(read.query_sequence):
-                        base = read.query_sequence[qpos]
-                        counts[base] += 1
-        return counts
+        sequencer_name = runid.split('-')[0] + '-' + runid.split('-')[1]
+        run_number = runid.split('-')[2]
+
+        conditions = (
+            (df['sequencer_name'] == sequencer_name) &
+            (df['run_number'] == int(run_number)) &
+            (df['barcode'] == int(brc)) &
+            (df['chromosome'] == chrom) &
+            (df['position'] == int(pos+1))
+        )
+
+        filtered_df = df[conditions]
+        if not filtered_df.empty:
+            row = filtered_df.iloc[0]
+            return {"A": row['a_count'], "C": row['c_count'], "G": row['g_count'], "T": row['t_count'], "N": row['n_count']}
+        else:
+            return None
 
     def is_homozygous(self, genotype, base_counts=None):
         
@@ -338,17 +438,29 @@ class Runchimerism(object):
             return None, None
 
     def select_informative_alleles(self):
+
+        try:
+            self.runParameters = utils.resetPanelParameters(self.runParameters, self.Panel)
+
+        except:
+            self.runParameters[self.Panel] = {}
+
         informative_allele_dict = {}
-        if len(self.donor_bam_paths) == 2:
-            if not self.updated:
+       
+        if self.donor2_runid and self.donor2_brc:
+            if not self.donor1update and not self.donor2update:
                 self.comparison_type = 'recipient vs doubledonor'
-            else:
+
+            elif self.donor1update and not self.donor2update:
                 self.comparison_type = 'donor1 vs recip_donor2'
+
+            elif not self.donor1update and self.donor2update:
+                self.comparison_type = 'donor2 vs recip_donor1'
         else:
             self.comparison_type = 'recipient vs donor1'
 
         hotspots = self.hotspots
-
+       
         informative_allele_entries = []
 
         for i in range(0, len(hotspots) - 1, 2):
@@ -358,23 +470,54 @@ class Runchimerism(object):
             chrom1, start1 = row1.chromosome, row1.start_position
             chrom2, start2 = row2.chromosome, row2.start_position
 
+            if start1 > start2:
+                start1, start2 = start2, start1
+                chrom1, chrom2 = chrom2, chrom1
+
             if chrom1 != chrom2:
                 continue  # Skip if chromosomes are not the same
 
-            donor_base_counts_list1 = [self.get_base_counts(bamsmodule.Bamsmodule([donor_bam]).alignmentfile(), chrom1, start1) for donor_bam in self.donor_bam_paths]
-            donor_base_counts_list2 = [self.get_base_counts(bamsmodule.Bamsmodule([donor_bam]).alignmentfile(), chrom2, start2) for donor_bam in self.donor_bam_paths]
+            try:
+                if self.donor2_runid and self.donor2_brc:
+                    donor_indices = [1, 2]
+                else:
+                    donor_indices = [1]
+
+                donor_base_counts_list1 = [
+                    self.get_base_counts(chrom1, start1, 
+                                        getattr(self, "donor{}_runid".format(index)), 
+                                        getattr(self, "donor{}_brc".format(index)))
+                    for index in donor_indices
+                ]
+
+                donor_base_counts_list2 = [
+                    self.get_base_counts(chrom2, start2, 
+                                        getattr(self, "donor{}_runid".format(index)), 
+                                        getattr(self, "donor{}_brc".format(index)))
+                    for index in donor_indices
+                ]
+
+                rec_base_counts1 = self.get_base_counts(chrom1, start1, self.recip_runid, self.recip_brc)
+                rec_base_counts2 = self.get_base_counts(chrom2, start2, self.recip_runid, self.recip_brc)
+            except Exception as e:
+                print("Error in base counts retrieval: {}".format(e))
+                donor_base_counts_list1 = None
+                donor_base_counts_list2 = None
+                rec_base_counts1 = None
+                rec_base_counts2 = None
+                return
 
             donor_genotypes1 = [self.get_genotype(base_counts) for base_counts in donor_base_counts_list1]
             donor_genotypes2 = [self.get_genotype(base_counts) for base_counts in donor_base_counts_list2]
 
-            if not all(allele in ('A', 'C', 'G', 'T') for gt in donor_genotypes1 + donor_genotypes2 for allele in gt):
-                continue
-
-            rec_base_counts1 = self.get_base_counts(bamsmodule.Bamsmodule([self.recip_bam_path]).alignmentfile(), chrom1, start1)
-            rec_base_counts2 = self.get_base_counts(bamsmodule.Bamsmodule([self.recip_bam_path]).alignmentfile(), chrom2, start2)
-
             rec_gt1 = self.get_genotype(rec_base_counts1)
             rec_gt2 = self.get_genotype(rec_base_counts2)
+
+            self.fill_full_markers(chrom1, start1, donor_genotypes1,rec_gt1)
+            self.fill_full_markers(chrom2, start2, donor_genotypes2,rec_gt2)
+
+            if not all(allele in ('A', 'C', 'G', 'T') for gt in donor_genotypes1 + donor_genotypes2 for allele in gt):
+                continue
 
             if not all(allele in ('A', 'C', 'G', 'T') for allele in rec_gt1 + rec_gt2):
                 continue
@@ -393,35 +536,47 @@ class Runchimerism(object):
             donor1_runid = str(self.donor1_runid)
             donor1_barcode = str(self.donor1_brc)
 
-            donor2_runid = ''
-            donor2_barcode = ''
+            donor2_runid = '-1'
+            donor2_barcode = '-1'
             
-            if len(self.donor_bam_paths) > 1:
+            if self.donor2_runid and self.donor2_brc:
                 donor2_runid = str(self.donor2_runid)
                 donor2_barcode = str(self.donor2_brc)
 
             if all(allele in ('A', 'C', 'G', 'T') for allele in rec_gt1 + rec_gt2):
                 recipient_allele1 = tuple(rec_gt1)
                 recipient_allele2 = tuple(rec_gt2)
-                
-                if donor_alleles1[0][0] != recipient_allele1[0] and donor_alleles2[0][0] != recipient_allele2[0]:
+
+                if (donor_alleles1[0][0] != recipient_allele1[0] and donor_alleles2[0][0] != recipient_allele2[0]) or (donor_alleles1[0][0] != recipient_allele1[1] and donor_alleles2[0][0] != recipient_allele2[1]):
+                    
+                    if donor_alleles1[0][0] != recipient_allele1[0]: 
+                        recip_allele1 = recipient_allele1[0] 
+                    else: 
+                        recip_allele1 = recipient_allele1[1] 
+                        
+                    if donor_alleles2[0][0] != recipient_allele2[0]: 
+                        recip_allele2 = recipient_allele2[0] 
+                    else: 
+                        recip_allele2 = recipient_allele2[1]
+                    
                     informative_allele_dict[(chrom1, start1)] = {
                         'donor_allele': ''.join(donor_alleles1[0][0]),
-                        'recip_allele': ''.join(recipient_allele1[0]),
+                        'recip_allele': ''.join(recip_allele1),
                         'zygosity': 'homozygous' if self.is_homozygous(rec_gt1, base_counts=rec_base_counts1) else 'heterozygous' if self.is_heterozygous(rec_gt1, base_counts=rec_base_counts1) else 'unknown',
                         'donor_base_counts': donor_base_counts_list1,
                         'recip_base_counts': rec_base_counts1
                     }
                     informative_allele_dict[(chrom2, start2)] = {
                         'donor_allele': ''.join(donor_alleles2[0][0]),
-                        'recip_allele': ''.join(recipient_allele2[0]),
+                        'recip_allele': ''.join(recip_allele2),
                         'zygosity': 'homozygous' if self.is_homozygous(rec_gt2, base_counts=rec_base_counts2) else 'heterozygous' if self.is_heterozygous(rec_gt2, base_counts=rec_base_counts2) else 'unknown',
                         'donor_base_counts': donor_base_counts_list2,
                         'recip_base_counts': rec_base_counts2
                     }
+
                     informative_allele_entry1 = {
-                        'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                        'run_number': int(self.runid.split('-')[2]),
+                        'sequencer_name': self.sample_sequencer_name,
+                        'run_number': self.sample_run_number,
                         'barcode': int(self.post_brc),
                         'recipient_runid': self.recip_runid,
                         'recipient_barcode': self.recip_brc,
@@ -431,14 +586,14 @@ class Runchimerism(object):
                         'donor2_barcode': donor2_barcode,
                         'chromosome': chrom1,
                         'position': start1,
-                        'donor_allele': ''.join(donor_alleles1[0]),
-                        'recip_allele': ''.join(recipient_allele1),
+                        'donor_allele': ''.join(sorted(donor_alleles1[0])),
+                        'recip_allele': ''.join(sorted(recipient_allele1)),
                         'zygosity': 'homozygous' if self.is_homozygous(rec_gt1, base_counts=rec_base_counts1) else 'heterozygous' if self.is_heterozygous(rec_gt1, base_counts=rec_base_counts1) else 'unknown',
                         'comparison_type': self.comparison_type
                     }
                     informative_allele_entry2 = {
-                        'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                        'run_number': int(self.runid.split('-')[2]),
+                        'sequencer_name': self.sample_sequencer_name,
+                        'run_number': self.sample_run_number,
                         'barcode': int(self.post_brc),
                         'recipient_runid': self.recip_runid,
                         'recipient_barcode': self.recip_brc,
@@ -448,8 +603,8 @@ class Runchimerism(object):
                         'donor2_barcode': donor2_barcode,
                         'chromosome': chrom2,
                         'position': start2,
-                        'donor_allele': ''.join(donor_alleles2[0]),
-                        'recip_allele': ''.join(recipient_allele2),
+                        'donor_allele': ''.join(sorted(donor_alleles2[0])),
+                        'recip_allele': ''.join(sorted(recipient_allele2)),
                         'zygosity': 'homozygous' if self.is_homozygous(rec_gt2, base_counts=rec_base_counts2) else 'heterozygous' if self.is_heterozygous(rec_gt2, base_counts=rec_base_counts2) else 'unknown',
                         'comparison_type': self.comparison_type
                     }
@@ -461,118 +616,101 @@ class Runchimerism(object):
         if len(informative_allele_dict) < 3:
             logging.error("Insufficient informative alleles: %s" % (len(informative_allele_dict)))
             print("Insufficient informative alleles: %s" % (len(informative_allele_dict)))
-            return informative_allele_dict
         
         df = pd.DataFrame(informative_allele_entries)
-        self.runParameters = utils.resetPanelParameters(self.runParameters, self.Panel)
         self.runParameters[self.Panel]['informative_alleles'] = df
 
-        Dic = {'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                'run_number': int(self.runid.split('-')[2])}
+        Dic = {'sequencer_name': self.sample_sequencer_name,
+                'run_number': self.sample_run_number}
         Dic['tests_ordered'] = self.Panel
         Dic['barcode'] = self.post_brc
         table = 'informative_alleles'
         dbs.InsertEntry(self.runParameters,table, self.Panel, Dic)
         self.runParameters['db_conn'].commit()
+
+        print('\n')
+        print("Informative Alleles: ", informative_allele_dict)
         return informative_allele_dict
 
+    
+    def fill_full_markers(self, chrom, start, donor_genotypes, rec_gt):
+        full_markers_entries = []
+
+        donor_alleles = [('undefined',) if any(allele is None for allele in gt) else gt for gt in donor_genotypes]
+        rec_allele = ('undefined',) if any(allele is None for allele in rec_gt) else rec_gt
+
+        donor1_runid = str(self.donor1_runid)
+        donor1_barcode = str(self.donor1_brc)
+        donor2_runid = ''
+        donor2_barcode = ''
+
+        if self.donor2_runid and self.donor2_brc:
+            donor2_runid = str(self.donor2_runid)
+            donor2_barcode = str(self.donor2_brc)
+
+        full_marker_entry = {
+            'sequencer_name': self.sample_sequencer_name,
+            'run_number': self.sample_run_number,
+            'barcode': int(self.post_brc),
+            'recipient_runid': self.recip_runid,
+            'recipient_barcode': self.recip_brc,
+            'donor1_runid': donor1_runid,
+            'donor1_barcode': donor1_barcode,
+            'donor2_runid': donor2_runid,
+            'donor2_barcode': donor2_barcode,
+            'chromosome': chrom,
+            'position': start,
+            'donor1_allele': ''.join(sorted(donor_alleles[0])),
+            'donor2_allele': ''.join(sorted(donor_alleles[1])) if self.donor2_runid and self.donor2_brc else '',
+            'recip_allele': ''.join(sorted(rec_allele))
+        }
+
+        full_markers_entries.append(full_marker_entry)
+
+        df = pd.DataFrame(full_markers_entries)
+        self.runParameters[self.Panel]['full_markers'] = df
+
+        Dic = {
+            'sequencer_name': self.sample_sequencer_name, 
+            'run_number': self.sample_run_number,
+            'tests_ordered': self.Panel,
+            'barcode': self.post_brc
+        }
+
+        table = 'full_markers'
+        dbs.InsertEntry(self.runParameters, table, self.Panel, Dic) 
+        self.runParameters['db_conn'].commit()
+
+        return full_markers_entries
 
     def count_bases_informative_alleles(self):
         """
         Count bases on informative alleles in the chimera sample.
         """
+        
         def sort_key(item):
             chrom, pos = item[0]
-            return (chrom, pos)
+            return chrom, pos
 
         informative_alleles_dict = self.select_informative_alleles()
 
         samples = OrderedDict()
-        post_bam_module = self.chimera_bam_path
-        samples['post'] = post_bam_module
+        post_runid = "{}-{}".format(self.sample_sequencer_name, self.sample_run_number)
+        samples['post'] = post_runid
+
+        donor2_brc = self.donor2_brc if self.donor2_runid and self.donor2_brc else ''
+        donor2_runid = str(self.donor2_runid) if self.donor2_runid else ''
 
         base_counts = OrderedDict()
-        base_counts_entries = []
-        for role, bam_module in samples.items():
 
-            filtered_bam = bamsmodule.Bamsmodule([bam_module]).alignmentfile()
-
+        for role, runid in samples.items():
             base_counts[role] = OrderedDict()
-
             for chrom, pos in informative_alleles_dict:
-                counts = {"A": 0, "C": 0, "G": 0, "T": 0, "N": 0}
-                for read in filtered_bam.fetch(chrom, pos, pos+1):
-                    for qpos, refpos in read.get_aligned_pairs(matches_only=True):
-                        if pos <= refpos < pos+1:
-                            if 0 <= qpos < len(read.query_sequence):
-                                base = read.query_sequence[qpos]
-                                counts[base] += 1
+                counts = self.get_base_counts(chrom, pos, runid, self.post_brc)
                 base_counts[role][(chrom, pos)] = counts
-                base_count_entry = {
-                    'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                    'run_number': int(self.runid.split('-')[2]),
-                    'recipient_barcode': self.recip_brc,
-                    'donor1_barcode': self.donor1_brc,
-                    'donor2_barcode': self.donor2_brc,
-                    'chromosome': chrom,
-                    'position': pos,
-                    'role': role,
-                    'a_count': counts['A'],
-                    'c_count': counts['C'],
-                    'g_count': counts['G'],
-                    't_count': counts['T'],
-                    'n_count': counts['N']
-                }
-                base_counts_entries.append(base_count_entry)
-
-            # Add donor and recipient base counts to the base_counts_entries
-            for (chrom, pos), allele_info in informative_alleles_dict.items():
-                for donor_idx, donor_base_counts in enumerate(allele_info['donor_base_counts']):
-                    base_count_entry = {
-                        'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                        'run_number': int(self.runid.split('-')[2]),
-                        'recipient_barcode': self.recip_brc,
-                        'donor1_barcode': self.donor1_brc,
-                        'donor2_barcode': self.donor2_brc,
-                        'chromosome': chrom,
-                        'position': pos,
-                        'role': 'donor_{}'.format(donor_idx + 1),
-                        'a_count': donor_base_counts['A'],
-                        'c_count': donor_base_counts['C'],
-                        'g_count': donor_base_counts['G'],
-                        't_count': donor_base_counts['T'],
-                        'n_count': donor_base_counts['N']
-                    }
-                    base_counts_entries.append(base_count_entry)
-                base_count_entry = {
-                    'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                    'run_number': int(self.runid.split('-')[2]),
-                    'recipient_barcode': self.recip_brc,
-                    'donor1_barcode': self.donor1_brc,
-                    'donor2_barcode': self.donor2_brc,
-                    'chromosome': chrom,
-                    'position': pos,
-                    'role': 'recipient',
-                    'a_count': allele_info['recip_base_counts']['A'],
-                    'c_count': allele_info['recip_base_counts']['C'],
-                    'g_count': allele_info['recip_base_counts']['G'],
-                    't_count': allele_info['recip_base_counts']['T'],
-                    'n_count': allele_info['recip_base_counts']['N']
-                }
-                base_counts_entries.append(base_count_entry)
-            
-        df = pd.DataFrame(base_counts_entries)
-        self.runParameters[self.Panel]['base_counts'] = df
-
-        Dic = {'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                'run_number': int(self.runid.split('-')[2])}
-        Dic['tests_ordered'] = self.Panel
-        Dic['barcode'] = self.post_brc
-        table = 'base_counts'
-        dbs.InsertEntry(self.runParameters,table, self.Panel, Dic)
-        self.runParameters['db_conn'].commit()
 
         return base_counts, informative_alleles_dict
+
 
     def calculate_chimerism(self):
         """
@@ -586,10 +724,11 @@ class Runchimerism(object):
         base_counts, informative_alleles_dict = self.count_bases_informative_alleles()
 
         print('\n')
-        print('\n')
-
-        print(base_counts)
-        print(informative_alleles_dict)
+        print("Base Counts: ",base_counts)
+        
+        if not informative_alleles_dict:
+            print("No informative alleles found. Exiting chimerism calculation.")
+            return
 
         for position, alleles in informative_alleles_dict.items():
             donor_allele, recipient_allele = alleles['donor_allele'], alleles['recip_allele']
@@ -599,7 +738,9 @@ class Runchimerism(object):
             Total = A + B 
             
             # Calculate chimerism, adjust for zygosity, and convert to percentage
-            if zygosity == 'heterozygous' and A > B:
+            if Total == 0:
+                chimerism = 0
+            elif zygosity == 'heterozygous' and A > B:
                 chimerism = (2 * ((Total - A) / (Total))) * 100
             elif zygosity == 'heterozygous' and A <= B:
                 chimerism = (2 * ((A) / (Total))) * 100
@@ -609,8 +750,8 @@ class Runchimerism(object):
             chimerism_values.append(float(round(chimerism, 2)))
 
             chimerism_markers_entry = {
-                'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                'run_number': int(self.runid.split('-')[2]),
+                'sequencer_name': self.sample_sequencer_name,
+                'run_number': self.sample_run_number,
                 'barcode': self.post_brc,
                 'tests_ordered': self.Panel,
                 'chromosome': position[0],
@@ -638,8 +779,8 @@ class Runchimerism(object):
 
         self.runParameters[self.Panel]['chimerism_markers'] = df
             
-        Dic = {'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                'run_number': int(self.runid.split('-')[2])}
+        Dic = {'sequencer_name': self.sample_sequencer_name,
+                'run_number': self.sample_run_number}
         Dic['tests_ordered'] = self.Panel
         Dic['barcode'] = self.post_brc
         table = 'chimerism_markers'
@@ -701,49 +842,103 @@ class Runchimerism(object):
 
         return statistics
 
+    
     def calculate_double_donor_chimerism(self):
         """
         Calculate chimerism for double donor scenarios.
         """
+
         # Step 1: Calculate initial chimerism
-        recipient_contribution, donors_contribution, initial_sd, informative1 = self.calculate_chimerism()
+        initial_results = self.calculate_chimerism()
+        if initial_results is None:
+            print('Initial chimerism calculation failed; no informative markers found.')
+            recipient_contribution, donors_contribution, initial_sd, informative1 = None, None, None, 0
+        else:
+            recipient_contribution, donors_contribution, initial_sd, informative1 = initial_results
 
         # Step 2: Update roles for double donor scenario
-        self.update_double_donor()
+        self.update_donor1_to_recip()
 
-        # Step 3: Calculate chimerism again with updated roles
-        recalculated_chimerism, recip_donor_contribution, second_sd, informative2 = self.calculate_chimerism()
-
-        # Combine informative markers from both calculations
-        combined_informative = informative1 + informative2
+        # Step 3: Calculate chimerism with updated roles
+        recalculated_results = self.calculate_chimerism()
+        if recalculated_results is None:
+            print('Donor1 calculation failed; no informative markers found after first update.')
+            recalculated_chimerism1, recip_donor_contribution, second_sd, informative2 = None, None, None, 0
+        else:
+            recalculated_chimerism1, recip_donor_contribution, second_sd, informative2 = recalculated_results
 
         # Step 4: Calculate the proportionate contributions of each donor
-        donor1_contribution = recalculated_chimerism
-        donor2_contribution = 100 - recipient_contribution - recalculated_chimerism
+        donor1_contribution = recalculated_chimerism1
 
-        return recipient_contribution, donor1_contribution, donor2_contribution, combined_informative, initial_sd
+        # Step 5: Update roles again for double donor scenario
+        self.update_donor2_to_recip()
 
-    def update_double_donor(self):
+        # Step 6: Calculate chimerism again with updated roles
+        recalculated_results = self.calculate_chimerism()
+        if recalculated_results is None:
+            print('Donor2 calculation failed; no informative markers found after second update.')
+            recalculated_chimerism2, recip_donor_contribution, third_sd, informative3 = None, None, None, 0
+        else:
+            recalculated_chimerism2, recip_donor_contribution, third_sd, informative3 = recalculated_results
+
+        # Step 7: Calculate the proportionate contributions of each donor
+        donor2_contribution = recalculated_chimerism2
+
+        # Ensure recipient contribution is always calculated
+        none_count = sum(x is None for x in [recipient_contribution, donor1_contribution, donor2_contribution])
+
+        if recipient_contribution is None:
+            # Set all to -1 if recipient_contribution is missing
+            donor1_contribution = donor2_contribution = recipient_contribution = -1
+        else:
+            if none_count == 1:
+                # Ensure that the sum of contributions is 100%
+                if donor1_contribution is None:
+                    donor1_contribution = 100 - donor2_contribution - recipient_contribution
+                elif donor2_contribution is None:
+                    donor2_contribution = 100 - donor1_contribution - recipient_contribution
+            elif none_count > 1:
+                # Set donor contributions to -1 if they cannot be calculated
+                if donor1_contribution is None:
+                    donor1_contribution = -1
+                if donor2_contribution is None:
+                    donor2_contribution = -1
+            else:
+                # Adjust all contributions to ensure they sum up to 100
+                total_contribution = recipient_contribution + donor1_contribution + donor2_contribution
+                if total_contribution != 100:
+                    scaling_factor = 100 / total_contribution
+                    recipient_contribution *= scaling_factor
+                    donor1_contribution *= scaling_factor
+                    donor2_contribution *= scaling_factor
+
+        # Combine informative markers from both calculations
+        combined_informative = int(informative1 + informative2 + informative3)
+
+        return recipient_contribution, donor1_contribution, donor2_contribution, initial_sd, combined_informative 
+
+
+    def update_donor1_to_recip(self): 
         """
         Update the roles in double donor cases for recalculation.
-        Swapping recipient with donor1 and clearing donor2 data.
+        Swapping recipient with donor1.
         """
-        self.updated = True
+
+        self.donor1update = True 
+        self.donor2update = None
         self.recip_runid, self.recip_brc, self.donor1_runid, self.donor1_brc, self.donor2_runid, self.donor2_brc = \
         self.donor1_runid, self.donor1_brc, self.recip_runid, self.recip_brc, self.donor2_runid, self.donor2_brc
-        self.get_paths()
+        
 
-    def get_paths(self):
-        folder = '/media/data/Output'
-        self.recip_bam_path = os.path.join(folder, str(self.recip_runid), 'bam', str(self.recip_brc), 'IonXpress_' + str(self.recip_brc).zfill(3) + '_rawlib.realigned_CASAL.bam')
-        self.donor_bam_paths = [
-            os.path.join(folder, str(self.donor1_runid), 'bam', str(self.donor1_brc), 'IonXpress_' + str(self.donor1_brc).zfill(3) + '_rawlib.realigned_CASAL.bam')
-        ] 
-        if self.donor2_runid and self.donor2_brc:
-            self.donor_bam_paths += [
-                os.path.join(folder, str(self.donor2_runid), 'bam', str(self.donor2_brc), 'IonXpress_' + str(self.donor2_brc).zfill(3) + '_rawlib.realigned_CASAL.bam')
-            ] 
-        self.chimera_bam_path = os.path.join(folder, str(self.runid), 'bam', str(self.post_brc), 'IonXpress_' + str(self.post_brc).zfill(3) + '_rawlib.realigned_CASAL.bam')
+    def update_donor2_to_recip(self): 
+        """
+        Update the roles in double donor cases for recalculation.
+        Swapping recipient with donor2.
+        """
+        self.donor1update = None
+        self.donor2update = True 
+        self.recip_runid, self.recip_brc, self.donor1_runid, self.donor1_brc, self.donor2_runid, self.donor2_brc = \
+        self.donor2_runid, self.donor2_brc, self.recip_runid, self.recip_brc, self.donor1_runid, self.donor1_brc
         
 
     def store_original_roles(self):
@@ -779,12 +974,16 @@ class Runchimerism(object):
             self.select_informative_alleles()
         else:
             print('Running Post Analysis for Barcode', int(self.post_brc))
-            recipient_contribution, donor_contribution, sd, informative = self.calculate_chimerism()
+            results = self.calculate_chimerism()
+            if results is None:
+                print('Chimerism calculation failed; no informative markers found.')
+                return
+            recipient_contribution, donor_contribution, sd, informative = results
             print("\nDonor Contribution: {:.2f}%".format(donor_contribution))
             print("Recipient Contribution: {:.2f}%".format(recipient_contribution))
             chimerism_result_entry = {
-                'sequencer_name': [self.runid.split('-')[0] + '-' + self.runid.split('-')[1]],
-                'run_number': [int(self.runid.split('-')[2])],
+                'sequencer_name': self.sample_sequencer_name,
+                'run_number': self.sample_run_number,
                 'barcode': [self.post_brc],
                 'tests_ordered': [test_ordered],
                 'donor1_contribution': [round(donor_contribution, 2)],
@@ -793,12 +992,12 @@ class Runchimerism(object):
                 'sd':round(sd,2),
                 'informative':informative
             }
-
+            
             df = pd.DataFrame(chimerism_result_entry)
             self.runParameters[self.Panel]['chimerism_results'] = df
             
-            Dic = {'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                    'run_number': int(self.runid.split('-')[2])}
+            Dic = {'sequencer_name': self.sample_sequencer_name,
+                'run_number': self.sample_run_number}
             Dic['tests_ordered'] = self.Panel
             Dic['barcode'] = self.post_brc
             table = 'chimerism_results'
@@ -818,11 +1017,17 @@ class Runchimerism(object):
         if self.pre == True:
             print('Running Pre Analysis for Barcode', int(self.post_brc))
             self.select_informative_alleles()
-            self.update_double_donor()
+            self.update_donor1_to_recip()
+            self.select_informative_alleles()
+            self.update_donor2_to_recip()
             self.select_informative_alleles()
         else:
             print('Running Post Analysis for Barcode', int(self.post_brc))
-            recipient_contribution, donor1_contribution, donor2_contribution, sd, informative = self.calculate_double_donor_chimerism()
+            results = self.calculate_double_donor_chimerism()
+            if results is None:
+                print('Chimerism calculation failed; no informative markers found.')
+                return
+            recipient_contribution, donor1_contribution, donor2_contribution, sd, informative = results
             print("\nDonor 1 Contribution: {:.2f}%".format(donor1_contribution))
             print("Donor 2 Contribution: {:.2f}%".format(donor2_contribution))
             print("Recipient Contribution: {:.2f}%".format(recipient_contribution))
@@ -830,8 +1035,8 @@ class Runchimerism(object):
                 if int(self.post_brc) in test_type.get('dna', {}):
                     test_ordered = test_type['dna'][int(self.post_brc)]['tests_ordered']
             chimerism_result_entry = {
-                'sequencer_name': [self.runid.split('-')[0] + '-' + self.runid.split('-')[1]],
-                'run_number': [int(self.runid.split('-')[2])],
+                'sequencer_name': self.sample_sequencer_name,
+                'run_number': self.sample_run_number,
                 'barcode': [self.post_brc],
                 'tests_ordered': [test_ordered],
                 'donor1_contribution': [round(donor1_contribution, 2)],
@@ -841,18 +1046,19 @@ class Runchimerism(object):
                 'informative':informative
             }
 
+            print(chimerism_result_entry)
+
             df = pd.DataFrame(chimerism_result_entry)
             self.runParameters[self.Panel]['chimerism_results'] = df      
 
-            Dic = {'sequencer_name': self.runid.split('-')[0] + '-' + self.runid.split('-')[1],
-                    'run_number': int(self.runid.split('-')[2])}
+            Dic = {'sequencer_name': self.sample_sequencer_name,
+                'run_number': self.sample_run_number}
             Dic['tests_ordered'] = self.Panel
             Dic['barcode'] = self.post_brc
             table = 'chimerism_results'
             dbs.InsertEntry(self.runParameters,table, self.Panel, Dic)
             self.runParameters['db_conn'].commit()
         self.reset_roles()
-        #exit()
             
     def run(self):
         print("\n============ Starting Chimerism Calculations ============")
@@ -864,8 +1070,10 @@ class Runchimerism(object):
         else:
             roles= self.get_roles()
 
-        self.roles = self.update_recipient_info(roles)
+        self.roles = self.filter_roles(self.update_recipient_info(roles))
+        self.roles = self.roles.drop_duplicates()
         print(self.roles)
+        #exit()
 
         results = {}
         folder = self.runParameters['folder']['output']
@@ -881,6 +1089,8 @@ class Runchimerism(object):
         for index, row in self.roles.iterrows():
             test_code = row['tests_ordered']
             brc = row['barcode']
+            sample_sequencer_name = row['sequencer_name']
+            sample_run_number = row['run_number']
             recip_runid = row['recipient_runid']
             recip_brc = row['recipient_barcode']
             donor1_runid = row['donor1_runid']
@@ -895,30 +1105,33 @@ class Runchimerism(object):
             if any(x in [-1, ''] for x in [recip_runid, recip_brc, donor1_runid, donor1_barcode, brc]):
                 continue
 
+            self.sample_sequencer_name = sample_sequencer_name
+            self.sample_run_number = int(sample_run_number)
             self.recip_runid = recip_runid
             self.recip_brc = int(recip_brc)
             self.donor1_runid = donor1_runid
             self.donor1_brc = int(donor1_barcode)
             self.post_brc = brc
-            self.updated = None
+            self.donor1update = None
+            self.donor2update = None
 
             if rerun and not pd.isna(rerun) and rerun != "":
-                self.pre = True
+                self.pre = False
                 self.control = False
-                print("Pre-Transplant Analysis:")
                 print('Donor 1:', self.donor1_runid, self.donor1_brc)
                 if donor2_runid and donor2_barcode:
                     self.donor2_runid = donor2_runid
                     self.donor2_brc = int(donor2_barcode)
                     print('Donor 2:', self.donor2_runid, self.donor2_brc)
-                    self.get_paths()
+                    print("Double Donor Analysis:")
                     self.process_double_donor(results)
-                self.donor2_runid = None
-                self.donor2_brc = None
-                self.get_paths()
-                self.process_single_donor(results)
+                elif not donor2_runid and not donor2_barcode:
+                    print("Single Donor Analysis:")
+                    self.donor2_runid = None
+                    self.donor2_brc = None
+                    self.process_single_donor(results)
 
-            if test_code == 'CHPE1':
+            elif test_code == 'CHPE1':
                 self.pre = True
                 self.control = False
                 print("Pre-Transplant Analysis:")
@@ -927,11 +1140,9 @@ class Runchimerism(object):
                     self.donor2_runid = donor2_runid
                     self.donor2_brc = int(donor2_barcode)
                     print('Donor 2:', self.donor2_runid, self.donor2_brc)
-                    self.get_paths()
                     self.process_double_donor(results)
                 self.donor2_runid = None
                 self.donor2_brc = None
-                self.get_paths()
                 self.process_single_donor(results)
 
             elif test_code == 'Control' and donor2_runid and donor2_barcode:
@@ -943,7 +1154,6 @@ class Runchimerism(object):
                 print("Double Donor Analysis:")
                 print('Donor 1:', self.donor1_runid, self.donor1_brc)
                 print('Donor 2:', self.donor2_runid, self.donor2_brc)
-                self.get_paths()
                 self.process_double_donor(results)
 
             elif test_code == 'Control' and not (donor2_runid and donor2_barcode):
@@ -954,7 +1164,6 @@ class Runchimerism(object):
                 self.donor2_brc = None
                 print("Single Donor Analysis:")
                 print('Donor:', self.donor1_runid, self.donor1_brc)
-                self.get_paths()
                 self.process_single_donor(results)
                 
             elif donor2_runid and donor2_barcode:
@@ -965,7 +1174,6 @@ class Runchimerism(object):
                 print("Double Donor Analysis:")
                 print('Donor 1:', self.donor1_runid, self.donor1_brc)
                 print('Donor 2:', self.donor2_runid, self.donor2_brc)
-                self.get_paths()
                 self.process_double_donor(results)
 
             else:
@@ -975,7 +1183,6 @@ class Runchimerism(object):
                 self.donor2_brc = None
                 print("Single Donor Analysis:")
                 print('Donor:', self.donor1_runid, self.donor1_brc)
-                self.get_paths()
                 self.process_single_donor(results)
 
         if not recip_brc:
@@ -985,6 +1192,4 @@ class Runchimerism(object):
         print("\n================ Chimerism Run Completed ================")
         YELLOW = '\033[93m'
         RESET_COLOR = '\033[0m'
-        print(YELLOW + "Note: Open 'chimerism.log' to see detailed logging." + RESET_COLOR)
-
-
+        print(YELLOW + "Note: Open '/media/data/Output/logs' to see detailed logging." + RESET_COLOR)

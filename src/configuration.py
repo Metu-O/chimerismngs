@@ -93,6 +93,36 @@ class Configuration(object):
                 return True
         except:
             return False
+
+    def getBams(self):
+        in_bam_dir = os.path.join(self.runParameters['folder']['input'], self.runParameters['runid'])
+        barcodes = self.runParameters['metadata']['dna'].index.tolist() 
+        bam_dict = {}
+
+        if not os.path.exists(in_bam_dir):
+            print("Input BAM directory does not exist: {}".format(in_bam_dir))
+            return bam_dict
+
+        if self.runParameters.get('include'):
+            barcodes = [Brc for Brc in barcodes if Brc in self.runParameters['include']]
+
+        try:
+            for Brc in barcodes:
+                sBrc = str(Brc).zfill(3)
+                Strg = 'IonXpress_' + sBrc
+                bam_files = [
+                    f for f in os.listdir(in_bam_dir)
+                    if Strg in f]
+                if bam_files:
+                    bam_dict[Brc] = os.path.join(in_bam_dir, bam_files[0])
+                else:
+                    print("No BAM file found for barcode: {}".format(Brc))
+
+        except Exception as e:
+            print("Error while fetching BAM files: {}".format(e))
+            return False
+        self.runParameters['bam_files'] = bam_dict
+        return True
             
     def run(self):
         
@@ -101,6 +131,11 @@ class Configuration(object):
         for index, row in input_data.iterrows():
             for col in input_data.columns:
                 self.runParameters[col] = row[col]
+
+        self.runParameters['include'] = []
+
+        if self.runParameters['barcode'] != -1:
+            self.runParameters['include'].extend([int(b.strip()) for b in str(self.runParameters['barcode']).split(',') if b.strip()])
 
         self.runParameters['db_schema'] = self.runParameters['run_type']
 
@@ -139,7 +174,7 @@ class Configuration(object):
             }
         
         self.bed_to_vcf()
-        if self.getMeta():
+        if self.getMeta() and self.getBams():
             CYAN = '\033[96m'
             RESET_COLOR = '\033[0m'
             STAR_LINE = '*' * 67

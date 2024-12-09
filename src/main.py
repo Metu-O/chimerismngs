@@ -5,6 +5,8 @@ import time
 import dbs
 import json
 import configuration
+import qc
+import casal
 import realignment
 import runchimerism
 import pandas as pd
@@ -23,8 +25,8 @@ if __name__=='__main__':
     if rerun and not pd.isna(rerun) and rerun != "":
         classes = ['configuration','runchimerism']    
     else:
-        classes = ['configuration','realignment','runchimerism']
-            
+        classes = ['configuration','realignment','qc','casal','runchimerism']
+        
     for cls in classes:
         strObj = cls+'.'+cls.title()
         obj = eval(strObj)(runParameters)

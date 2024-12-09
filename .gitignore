@@ -4,3 +4,4 @@ images
 load_container
 run_container.sh
 run_test.sh
+chimerismngs_clinical_runinfo.sh

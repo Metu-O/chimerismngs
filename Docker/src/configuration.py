@@ -126,8 +126,10 @@ class Configuration(object):
             
     def run(self):
         
-        runinfofile = '/media/data/runinfo.tsv'
-        input_data = pd.read_csv(runinfofile, sep='\t')
+        runinfofile = '/media/data/runinfo.json'
+        with open(runinfofile, 'r') as f:
+            data = json.load(f)
+        input_data = pd.DataFrame([data])
         for index, row in input_data.iterrows():
             for col in input_data.columns:
                 self.runParameters[col] = row[col]
@@ -135,7 +137,10 @@ class Configuration(object):
         self.runParameters['include'] = []
 
         if self.runParameters['barcode'] != -1:
-            self.runParameters['include'].extend([int(b.strip()) for b in str(self.runParameters['barcode']).split(',') if b.strip()])
+            if isinstance(self.runParameters['barcode'], list):  
+                self.runParameters['include'].extend(self.runParameters['barcode'])
+            else:
+                self.runParameters['include'].extend([int(b.strip()) for b in str(self.runParameters['barcode']).split(',') if b.strip()])
 
         self.runParameters['db_schema'] = self.runParameters['run_type']
 

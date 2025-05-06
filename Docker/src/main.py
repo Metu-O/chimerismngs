@@ -14,8 +14,10 @@ import pandas as pd
 if __name__=='__main__':
     runParameters = {}
 
-    runinfofile = '/media/data/runinfo.tsv'
-    input_data = pd.read_csv(runinfofile, sep='\t')
+    runinfofile = '/media/data/runinfo.json'
+    with open(runinfofile, 'r') as f:
+        data = json.load(f)
+    input_data = pd.DataFrame([data])
     for index, row in input_data.iterrows():
         for col in input_data.columns:
             runParameters[col] = row[col]
@@ -25,7 +27,7 @@ if __name__=='__main__':
     if rerun and not pd.isna(rerun) and rerun != "":
         classes = ['configuration','runchimerism']    
     else:
-        classes = ['configuration','realignment','qc','casal','runchimerism']
+        classes = ['configuration','dbs','realignment','qc','casal','runchimerism']
         
     for cls in classes:
         strObj = cls+'.'+cls.title()
@@ -34,6 +36,6 @@ if __name__=='__main__':
         runParameters = obj.runParameters
 
     runid = input_data['sequencer_name'].iloc[0] + '_' + str(input_data['run_number'].iloc[0])
-    renamedruninfofile = os.path.join('/media/data', runid + '_runinfo.tsv')
+    renamedruninfofile = os.path.join('/media/data', runid + '_runinfo.json')
     os.rename(runinfofile, renamedruninfofile)
     os.remove(renamedruninfofile)

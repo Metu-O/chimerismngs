@@ -32,6 +32,8 @@ class Runchimerism(object):
         self.params = self.runParameters['local_db']['params_parameters']
         self.hotspots = self.runParameters['local_db']['hotspots'][['chromosome', 'start_position', 'end_position', 'ref_allele','marker']].sort_values(by='marker')
         self.base_counts = self.runParameters['local_db']['base_counts']
+        self.full_markers = self.runParameters['local_db']['full_markers']
+        self.informative_alleles = self.runParameters['local_db']['informative_alleles']
 
     def get_marker(self, row, hotspots):
         chromosome = row['chromosome']
@@ -40,10 +42,60 @@ class Runchimerism(object):
                         & (hotspots["start_position"] == position)]
         return marker.iloc[0]['marker']
 
+    def merge_with_specimen(self, df):
+        def ensure_numeric(df, columns):
+            """Ensure specified columns are numeric, handling errors gracefully."""
+            for col in columns:
+                df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0).astype(int)
+            return df
+        
+        # Merge with mstl_specimen to get mrn using common order_id for sequencer/rnd data
+        merged_data = pd.merge(df, self.mstl_specimen, on='order_id', how='left')
+        merged_data['tests_ordered'] = merged_data['tests_ordered_x']
+        if 'mrn_x' in merged_data.columns:
+            merged_data['mrn'] = merged_data['mrn_x']
+        merged_data = merged_data[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn']]
+        merged_data = merged_data.drop_duplicates()
+
+        # Ensure run_number and barcode are integers
+        merged_data = ensure_numeric(merged_data, ['run_number', 'barcode'])
+
+        # Find additional rows that share the same mrn but may not have sequencer_name and run_number
+        additional_data = pd.merge(self.mstl_sequencer, self.mstl_specimen, on='order_id', how='right')
+        additional_data = additional_data[additional_data['mrn'].isin(merged_data['mrn'])]
+        additional_data['tests_ordered'] = additional_data['tests_ordered_x']
+        # Filter additional data to include only rows with 'CHPE1' or 'CHDON' in tests_ordered (Pre-Transplant)
+        additional_data = additional_data[additional_data['tests_ordered'].str.contains('CHPE1|CHDON', na=False)]
+        # Ensure run_number and barcode are integers in additional_data
+        additional_data = ensure_numeric(additional_data, ['run_number', 'barcode'])
+
+        # Combine the original merged data with the filtered additional data
+        combined_data = pd.concat([merged_data, additional_data], ignore_index=True,  sort=False)
+        combined_data = combined_data.drop_duplicates(subset=['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn'])
+
+        # Find donor rows from pre_transplant table
+        pre_transplant_data = self.pre_transplant[self.pre_transplant['recip_mrn'].isin(combined_data['mrn'])]
+        donor_order_ids = pre_transplant_data['donor_order_id']
+        # Get donor rows using donor_order_id to order_id in mstl_specimen
+        donor_specimen_data = self.mstl_specimen[self.mstl_specimen['order_id'].isin(donor_order_ids)]
+        donor_data = pd.merge(self.mstl_sequencer, donor_specimen_data, on='order_id', how='inner')
+        donor_data['tests_ordered'] = donor_data['tests_ordered_x']
+
+        donor_data = ensure_numeric(donor_data, ['run_number', 'barcode'])
+
+        # Combine donor data with combined_data
+        combined_data = pd.concat([combined_data, donor_data], ignore_index=True, sort=False)
+        return combined_data.drop_duplicates(subset=['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn'])
+
+
+
     def merge_sequencer_specimen_data(self):
         sequencer_name = self.runParameters['sequencer_name']
-        run_number = self.runParameters['run_number']
-        barcodes = self.runParameters['bam_files'].keys()
+        run_number = int(self.runParameters['run_number'])
+        barcodes = [int(x) for x in self.runParameters['bam_files'].keys()]
+
+
+        combined_data = pd.DataFrame()
 
         # Filter data based on sequencer name and run number from mstl_sequencer
         sequencer_data = self.mstl_sequencer[
@@ -51,51 +103,9 @@ class Runchimerism(object):
             (self.mstl_sequencer['run_number'] == run_number) &
             (self.mstl_sequencer['barcode'].isin(barcodes))
         ]
+        if not sequencer_data.empty:
+            combined_data = self.merge_with_specimen(sequencer_data)
 
-        # Merge with mstl_specimen to get mrn using common order_id for sequencer_data
-        merged_data = pd.merge(sequencer_data, self.mstl_specimen, on='order_id', how='left')
-        merged_data['tests_ordered'] = merged_data['tests_ordered_x']
-        merged_data = merged_data[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn']]
-        merged_data = merged_data.drop_duplicates()
-
-        # Ensure run_number and barcode are integers
-        merged_data['run_number'] = pd.to_numeric(merged_data['run_number'], errors='coerce').fillna(0).astype(int)
-        merged_data['barcode'] = pd.to_numeric(merged_data['barcode'], errors='coerce').fillna(0).astype(int)
-
-        # Find additional rows that share the same mrn but may not have sequencer_name and run_number
-        additional_data = pd.merge(self.mstl_sequencer, self.mstl_specimen, on='order_id', how='right')
-        additional_data = additional_data[additional_data['mrn'].isin(merged_data['mrn'])]
-        additional_data['tests_ordered'] = additional_data['tests_ordered_x']
-
-        # Filter additional data to include only rows with 'CHPE1' or 'CHDON' in tests_ordered
-        additional_data = additional_data[additional_data['tests_ordered'].str.contains('CHPE1|CHDON', na=False)]
-
-        # Ensure run_number and barcode are integers in additional_data
-        additional_data['run_number'] = pd.to_numeric(additional_data['run_number'], errors='coerce').fillna(0).astype(int)
-        additional_data['barcode'] = pd.to_numeric(additional_data['barcode'], errors='coerce').fillna(0).astype(int)
-
-        # Combine the original merged data with the filtered additional data
-        combined_data = pd.concat([merged_data, additional_data], ignore_index=True)
-        combined_data = combined_data.drop_duplicates(subset=['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn'])
-
-        # Find donor rows from pre_transplant table
-        pre_transplant_data = self.pre_transplant[self.pre_transplant['recip_mrn'].isin(combined_data['mrn'])]
-        donor_order_ids = pre_transplant_data['donor_order_id']
-
-        # Get donor rows using donor_order_id to order_id in mstl_specimen
-        donor_specimen_data = self.mstl_specimen[self.mstl_specimen['order_id'].isin(donor_order_ids)]
-        donor_data = pd.merge(self.mstl_sequencer, donor_specimen_data, on='order_id', how='inner')
-        donor_data['tests_ordered'] = donor_data['tests_ordered_x']
-
-        # Ensure run_number and barcode are integers in donor_data
-        donor_data['run_number'] = pd.to_numeric(donor_data['run_number'], errors='coerce').fillna(0).astype(int)
-        donor_data['barcode'] = pd.to_numeric(donor_data['barcode'], errors='coerce').fillna(0).astype(int)
-
-        # Combine with combined_data
-        combined_data = pd.concat([combined_data, donor_data], ignore_index=True)
-        combined_data = combined_data.drop_duplicates(subset=['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn'])
-
-        
         mstl_rnd_data = self.mstl_rnd[
             (self.mstl_rnd['sequencer_name'] == sequencer_name) & 
             (self.mstl_rnd['run_number'] == run_number) &
@@ -107,34 +117,11 @@ class Runchimerism(object):
 
         if not mstl_rnd_no_qc.empty:
             # Merge mstl_rnd_no_qc with mstl_specimen on 'order_id' to get 'mrn'
-            mstl_rnd_no_qc = pd.merge(
-                mstl_rnd_no_qc, 
-                self.mstl_specimen, 
-                on='order_id', 
-                how='left'
-            )
+            mstl_rnd_no_qc = self.merge_with_specimen(mstl_rnd_no_qc)
+            combined_data = pd.concat([combined_data, mstl_rnd_no_qc], ignore_index=True, sort=False)
 
-            # Consolidate 'tests_ordered' from the merged DataFrame
-            mstl_rnd_no_qc['tests_ordered'] = mstl_rnd_no_qc['tests_ordered_x']
-
-            # Select relevant columns and drop duplicates
-            mstl_rnd_no_qc = mstl_rnd_no_qc[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn']]
-            mstl_rnd_no_qc = mstl_rnd_no_qc.drop_duplicates()
-
-            # Ensure 'run_number' and 'barcode' are integers
-            mstl_rnd_no_qc['run_number'] = pd.to_numeric(mstl_rnd_no_qc['run_number'], errors='coerce').fillna(0).astype(int)
-            mstl_rnd_no_qc['barcode'] = pd.to_numeric(mstl_rnd_no_qc['barcode'], errors='coerce').fillna(0).astype(int)
-
-            # Append mstl_rnd_no_qc to combined_data and remove duplicates
-            combined_data = pd.concat([combined_data, mstl_rnd_no_qc], ignore_index=True)
-            combined_data = combined_data.drop_duplicates(subset=['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn'])
-
-        # Keep only relevant columns in combined_data
         combined_data = combined_data[['sequencer_name', 'run_number', 'barcode', 'order_id', 'tests_ordered', 'mrn']]
-
         return combined_data
-
-
 
     def process_recipient_donor_data(self, merged_data, rerun_dict=None):
         results = []
@@ -183,7 +170,7 @@ class Runchimerism(object):
 
     def get_roles(self):
         mergedd_data = self.merge_sequencer_specimen_data()
-        barcodes = self.runParameters['bam_files'].keys()
+        barcodes = [int(x) for x in self.runParameters['bam_files'].keys()]
 
 
         conditions = (
@@ -201,7 +188,7 @@ class Runchimerism(object):
 
         control_sequencer_data = self.mstl_control_sequencer[
             (self.mstl_control_sequencer['sequencer_name'] == self.runParameters['sequencer_name']) & 
-            (self.mstl_control_sequencer['run_number'] == self.runParameters['run_number']) &
+            (self.mstl_control_sequencer['run_number'] == int(self.runParameters['run_number'])) &
             (self.mstl_control_sequencer['barcode'].isin(barcodes))
         ]
 
@@ -216,7 +203,7 @@ class Runchimerism(object):
         # Filter mstl_rnd rows where 'QC_' is in order_id
         rnd_control_sequencer_data = self.mstl_rnd[
             (self.mstl_rnd['sequencer_name'] == self.runParameters['sequencer_name']) & 
-            (self.mstl_rnd['run_number'] == self.runParameters['run_number']) & 
+            (self.mstl_rnd['run_number'] == int(self.runParameters['run_number'])) & 
             (self.mstl_rnd['barcode'].isin(barcodes)) &
             (self.mstl_rnd['order_id'].str.contains('QC_', na=False))
         ]
@@ -614,7 +601,6 @@ class Runchimerism(object):
                 continue  # Skip if recipient genotype is not valid
 
         if len(informative_allele_dict) < 3:
-            logging.error("Insufficient informative alleles: %s" % (len(informative_allele_dict)))
             print("Insufficient informative alleles: %s" % (len(informative_allele_dict)))
         
         df = pd.DataFrame(informative_allele_entries)
@@ -971,7 +957,24 @@ class Runchimerism(object):
         self.store_original_roles()
         if self.pre == True:
             print('Running Pre Analysis for Barcode', int(self.post_brc))
-            self.select_informative_alleles()
+            # Check if full_markers contains exactly 168 rows for the given combination
+            marker_count = self.full_markers[
+                (self.full_markers['sequencer_name'] == self.sample_sequencer_name) &
+                (self.full_markers['barcode'] == self.post_brc) &
+                (self.full_markers['run_number'] == self.sample_run_number)
+            ].shape[0]
+
+            # Check if at least one of those rows exists in informative_alleles
+            exists_in_informative = not self.informative_alleles[
+                (self.informative_alleles['sequencer_name'] == self.sample_sequencer_name) &
+                (self.informative_alleles['barcode'] == self.post_brc) &
+                (self.informative_alleles['run_number'] == self.sample_run_number)
+            ].empty
+            if marker_count == 168 and exists_in_informative:
+                print("Pre Transplant ran on previous run")
+            else:
+                self.select_informative_alleles()
+
         else:
             print('Running Post Analysis for Barcode', int(self.post_brc))
             results = self.calculate_chimerism()
@@ -1016,11 +1019,27 @@ class Runchimerism(object):
         self.store_original_roles()
         if self.pre == True:
             print('Running Pre Analysis for Barcode', int(self.post_brc))
-            self.select_informative_alleles()
-            self.update_donor1_to_recip()
-            self.select_informative_alleles()
-            self.update_donor2_to_recip()
-            self.select_informative_alleles()
+            # Check if full_markers contains exactly 168 rows for the given combination
+            marker_count = self.full_markers[
+                (self.full_markers['sequencer_name'] == self.sample_sequencer_name) &
+                (self.full_markers['barcode'] == self.post_brc) &
+                (self.full_markers['run_number'] == self.sample_run_number)
+            ].shape[0]
+
+            # Check if at least one of those rows exists in informative_alleles
+            exists_in_informative = not self.informative_alleles[
+                (self.informative_alleles['sequencer_name'] == self.sample_sequencer_name) &
+                (self.informative_alleles['barcode'] == self.post_brc) &
+                (self.informative_alleles['run_number'] == self.sample_run_number)
+            ].empty
+            if marker_count == 168 and exists_in_informative:
+                print("Pre Transplant ran on previous run")
+            else:
+                self.select_informative_alleles()
+                self.update_donor1_to_recip()
+                self.select_informative_alleles()
+                self.update_donor2_to_recip()
+                self.select_informative_alleles()
         else:
             print('Running Post Analysis for Barcode', int(self.post_brc))
             results = self.calculate_double_donor_chimerism()

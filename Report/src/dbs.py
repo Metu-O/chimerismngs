@@ -40,7 +40,7 @@ class DBs(object):
                 continue
             if not 'sequencer_name' in list(self.runParameters['local_db'][tbl].columns):
                 continue
-            for tp in ['dna']:
+            for tp in ['dna','rna']:
                  df = self.runParameters['metadata'][tp].reset_index()
                  if not 'tests_ordered' in list(df.columns):
                      continue
@@ -68,6 +68,25 @@ class DBs(object):
                          if not Flag:
                              self.runParameters['db_flag'] = Flag
                              return
+                 else:
+                     if not 'fusion' in tbl.lower():
+                         continue
+                     df['rna_barcode_and_tests_ordered'] = df['rna_barcode'].astype(str)+':'+df['tests_ordered']
+                     rnaBrcTests = list(set(df['rna_barcode_and_tests_ordered']))
+                     for rnaBrcTest in rnaBrcTests:
+                         rna_barcode,tests_ordered = rnaBrcTest.split(':')
+                         rna_barcode = int(rna_barcode)
+                         Dic['rna_barcode'], Dic['tests_ordered'] = rna_barcode, tests_ordered
+                         WhereClause=[]
+                         prm_keys = list(Dic.keys())
+                         for x in prm_keys:
+                             y = Dic[x]
+                             mystr = '''"%s" = '%s' '''%(x,y)
+                             WhereClause.append(mystr)
+                         Flag = DeleteEntry(self.runParameters,tbl, WhereClause)
+                         if not Flag:
+                             self.runParameters['db_flag'] = Flag
+                             return
 
     def update_insert_entry(self):
         if not self.runParameters['db_flag']:
@@ -78,15 +97,27 @@ class DBs(object):
             Columns = list(self.runParameters['local_db'][tbl].columns)
             if not 'sequencer_name' in Columns:
                 continue
-            tblType = 'dna'
+            tblType = 'rna' if 'fusion' in tbl else 'dna'
             sequencer_name = self.runParameters['runid'].split('-')[0]+'-'+self.runParameters['runid'].split('-')[1]
             run_number = self.runParameters['runid'].split('-')[2]
             Dic = {'sequencer_name': sequencer_name,
                    'run_number': run_number}
             if tblType == 'dna':
+                if 'fusion' in tbl.lower():
+                    continue
                 for Brc in self.runParameters['barcodes']['dna']:
                     Dic['tests_ordered'] = self.runParameters['barcodes'][tblType][Brc]['tests_ordered']
                     Dic['barcode'] = Brc
+                    Flag = InsertEntry(self.runParameters, tbl, self.Panel, Dic)
+                    if not Flag:
+                        self.runParameters['db_flag'] = Flag
+                        return
+            else:
+                if not 'fusion' in tbl.lower():
+                    continue
+                for rnaBrc in self.runParameters['barcodes']['rna']:
+                    Dic['tests_ordered'] = self.runParameters['barcodes'][tblType][rnaBrc]['tests_ordered']
+                    Dic['rna_barcode'] = rnaBrc
                     Flag = InsertEntry(self.runParameters, tbl, self.Panel, Dic)
                     if not Flag:
                         self.runParameters['db_flag'] = Flag
@@ -150,7 +181,7 @@ def filterdf(df,Dic,table):
         df = df.drop(columns=['run_id'])
     for c in list(Dic.keys()):
         try:
-           if c in ['barcode','run_number']:
+           if c in ['barcode','rna_barcode','run_number']:
                df = df.loc[df[c].astype(int)==int(Dic[c])]
            else:
                df = df.loc[df[c]==Dic[c]]
@@ -183,4 +214,3 @@ def InsertEntry(runParameters, table, Panel, Dic):
     return True                            
     
    
-

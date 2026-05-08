@@ -1091,8 +1091,6 @@ class Runchimerism(object):
 
         self.roles = self.filter_roles(self.update_recipient_info(roles))
         self.roles = self.roles.drop_duplicates()
-        print(self.roles)
-        #exit()
 
         results = {}
         folder = self.runParameters['folder']['output']
@@ -1104,6 +1102,9 @@ class Runchimerism(object):
         self.roles.drop('sort_priority', axis=1, inplace=True)
 
         self.roles = self.roles.fillna('')
+
+        print(self.roles)
+        #exit()
 
         for index, row in self.roles.iterrows():
             test_code = row['tests_ordered']
@@ -1154,6 +1155,20 @@ class Runchimerism(object):
                 self.pre = True
                 self.control = False
                 print("Pre-Transplant Analysis:")
+                print('Donor 1:', self.donor1_runid, self.donor1_brc)
+                if donor2_runid and donor2_barcode:
+                    self.donor2_runid = donor2_runid
+                    self.donor2_brc = int(donor2_barcode)
+                    print('Donor 2:', self.donor2_runid, self.donor2_brc)
+                    self.process_double_donor(results)
+                self.donor2_runid = None
+                self.donor2_brc = None
+                self.process_single_donor(results)
+
+            elif test_code == 'ZYGOSITY':
+                self.pre = True
+                self.control = False
+                print("Zygosity Study:")
                 print('Donor 1:', self.donor1_runid, self.donor1_brc)
                 if donor2_runid and donor2_barcode:
                     self.donor2_runid = donor2_runid

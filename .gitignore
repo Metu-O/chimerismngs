@@ -6,6 +6,7 @@ Docker/run_test.sh
 Docker/chimerismngs_clinical_runinfo.sh
 Docker/images/
 Docker/src/*.pyc
+Report/images
 Report/container_report.sh
 Report/comp
 Report/container_report_test.sh
